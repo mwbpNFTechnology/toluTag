@@ -20,7 +20,7 @@ extension Se05xTag {
         let response = try await execute(cla: Se05x.cla, ins: Se05x.insCrypto,
                                          p1: Se05x.p1Signature, p2: Se05x.p2Sign,
                                          data: data, operation: "sign")
-        // `execute` already unwraps a session TLV; find the DER sequence to be safe.
+        // The answer is TLV 41 around the DER signature; find the DER sequence.
         return Self.extractDER(response) ?? response
     }
 

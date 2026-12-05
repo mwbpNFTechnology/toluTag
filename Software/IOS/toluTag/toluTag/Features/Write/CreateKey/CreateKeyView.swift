@@ -88,7 +88,7 @@ struct CreateKeyView: View {
                 protectOn: $model.protectOn, method: $model.method,
                 pin: $model.pinText, pinVisible: $model.pinVisible,
                 pinObjectId: $model.userObjectIdText, phoneKeyObjectId: $model.phoneKeyObjectIdText,
-                pinNote: "a 6-digit pin protects every signature made with this key. it is sent to the tag in the clear on every tap.",
+                pinNote: "a 6-digit pin protects every signature made with this key. after \(Se05x.pinMaxAttempts) wrong tries in a row the pin locks for good, and so does the key. it is sent to the tag in the clear on every tap.",
                 ecKeyNote: "only this iphone, after face id, can use the key. nothing secret crosses nfc — every command runs in an encrypted session. lose this iphone and the key can't be used.",
                 accent: accent
             )

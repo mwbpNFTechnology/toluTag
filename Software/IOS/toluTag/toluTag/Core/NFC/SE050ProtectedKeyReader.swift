@@ -21,7 +21,7 @@ enum ProtectedKeyReaderError: LocalizedError {
         case .connectionError(let e): return "Connection error: \(e.localizedDescription)"
         case .appletSelectionFailed: return "Failed to select SE050 applet"
         case .sessionCreationFailed: return "Failed to create authenticated session"
-        case .authenticationFailed: return "PIN authentication failed"
+        case .authenticationFailed: return "The tag refused this pin. Wrong pins count against its tries, and a pin locks for good after \(Se05x.pinMaxAttempts) in a row: check it before trying again."
         case .publicKeyReadFailed: return "Failed to read public key"
         }
     }

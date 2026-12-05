@@ -23,6 +23,12 @@ final class Se05xTag {
 
     var hasSession: Bool { session != nil }
 
+    /// Forgets the open session once the card has closed it, as DeleteAll
+    /// does: later commands go out plain.
+    func endSession() {
+        session = nil
+    }
+
     init(_ tag: NFCISO7816Tag) {
         self.tag = tag
     }
@@ -38,10 +44,16 @@ final class Se05xTag {
     func openUserIdSession(userObjectId: [UInt8], pin: [UInt8]) async throws {
         let sessionId = try await createSession(authObjectId: userObjectId)
         session = .userId(id: sessionId)
-        _ = try await execute(cla: Se05x.cla, ins: Se05x.insMgmt,
-                              p1: Se05x.p1Default, p2: Se05x.p2SessionUserId,
-                              data: Tlv.encode(Se05x.tag1, pin),
-                              operation: "verify pin")
+        do {
+            _ = try await execute(cla: Se05x.cla, ins: Se05x.insMgmt,
+                                  p1: Se05x.p1Default, p2: Se05x.p2SessionUserId,
+                                  data: Tlv.encode(Se05x.tag1, pin),
+                                  operation: "verify pin")
+        } catch Se05xError.apdu(_, let sw1, let sw2) {
+            // The session never opened, so later commands go out plain.
+            session = nil
+            throw Se05xError.pinRefused(sw1, sw2)
+        }
     }
 
     /// CreateSession: an 8-byte session id for `authObjectId`. The session
@@ -63,9 +75,9 @@ final class Se05xTag {
     }
 
     /// Runs a command — plain, or inside whatever session is open.
-    /// `extendedLength` only shapes a wrapped ECKey command's Lc, the way
-    /// NXP's middleware does: three bytes for its extended-length commands
-    /// (ReadObject), one for everything else.
+    /// `extendedLength` only shapes a wrapped command, the way NXP's
+    /// middleware does for its extended-length commands (ReadObject): a
+    /// three-byte Lc and no Le. Everything else gets a one-byte Lc.
     @discardableResult
     func execute(cla: UInt8, ins: UInt8, p1: UInt8, p2: UInt8, data: [UInt8],
                  extendedLength: Bool = false, operation: String) async throws -> [UInt8] {
@@ -74,12 +86,16 @@ final class Se05xTag {
             return try await transceive(cla: cla, ins: ins, p1: p1, p2: p2, data: data, operation: operation)
 
         case .userId(let sessionId):
-            let inner = Self.apduBytes(cla: cla, ins: ins, p1: p1, p2: p2, data: data)
-            let response = try await transceive(cla: Se05x.cla, ins: Se05x.insProcess,
-                                                p1: Se05x.p1Default, p2: Se05x.p2Default,
-                                                data: Self.processSessionData(sessionId, inner),
-                                                operation: operation)
-            return Tlv.findValue(response, tag: Se05x.tag1) ?? response
+            // ProcessSessionCmd answers with the inner command's own answer,
+            // unwrapped (AN12543 Table 74), so it's returned as-is, like the
+            // ECKey branch below. Stripping a TLV 41 here would cut a
+            // multi-TLV answer (a signed read) down to its first value.
+            let inner = Self.apduBytes(cla: cla, ins: ins, p1: p1, p2: p2, data: data,
+                                       extendedLength: extendedLength)
+            return try await transceive(cla: Se05x.cla, ins: Se05x.insProcess,
+                                        p1: Se05x.p1Default, p2: Se05x.p2Default,
+                                        data: Self.processSessionData(sessionId, inner),
+                                        operation: operation)
 
         case .ecKey(let sessionId, var channel):
             let inner = channel.protect(cla: cla, ins: ins, p1: p1, p2: p2,
@@ -142,9 +158,20 @@ final class Se05xTag {
         Tlv.encode(Se05x.tagSessionId, sessionId) + Tlv.encode(Se05x.tag1, inner)
     }
 
-    /// Builds the raw bytes of an inner command APDU (header, Lc, data, Le=256).
-    private static func apduBytes(cla: UInt8, ins: UInt8, p1: UInt8, p2: UInt8, data: [UInt8]) -> [UInt8] {
+    /// Builds the raw bytes of an inner command APDU for a PIN session.
+    /// Extended-length commands are written as NXP's middleware wraps them
+    /// (se05x_Transform): header, three-byte Lc, data, no Le. A signed read
+    /// is signed over the command as the chip got it, so this keeps it the
+    /// form NXP's own check expects. Others: header, Lc, data, Le=256.
+    private static func apduBytes(cla: UInt8, ins: UInt8, p1: UInt8, p2: UInt8,
+                                  data: [UInt8], extendedLength: Bool) -> [UInt8] {
         var out: [UInt8] = [cla, ins, p1, p2]
+        if extendedLength {
+            if !data.isEmpty {
+                out += [0x00, UInt8(truncatingIfNeeded: data.count >> 8), UInt8(truncatingIfNeeded: data.count)]
+            }
+            return out + data
+        }
         if !data.isEmpty {
             out.append(UInt8(data.count))
             out += data

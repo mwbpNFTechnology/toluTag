@@ -45,4 +45,32 @@ enum Tlv {
         }
         return nil
     }
+
+    /// Every top-level TLV in order, each with its raw bytes (tag, length
+    /// field and value exactly as they came). Nil if the bytes don't parse
+    /// cleanly to the end.
+    static func elements(_ bytes: [UInt8]) -> [(tag: UInt8, value: [UInt8], raw: [UInt8])]? {
+        var out: [(tag: UInt8, value: [UInt8], raw: [UInt8])] = []
+        var i = 0
+        while i < bytes.count {
+            let start = i
+            guard i + 2 <= bytes.count else { return nil }
+            let tag = bytes[i]
+            var length = Int(bytes[i + 1])
+            i += 2
+            if length == 0x81 {
+                guard i < bytes.count else { return nil }
+                length = Int(bytes[i]); i += 1
+            } else if length == 0x82 {
+                guard i + 1 < bytes.count else { return nil }
+                length = (Int(bytes[i]) << 8) | Int(bytes[i + 1]); i += 2
+            } else if length > 0x82 {
+                return nil
+            }
+            guard i + length <= bytes.count else { return nil }
+            out.append((tag, Array(bytes[i..<i + length]), Array(bytes[start..<i + length])))
+            i += length
+        }
+        return out
+    }
 }

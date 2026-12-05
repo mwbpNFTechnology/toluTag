@@ -36,6 +36,10 @@ struct RootView: View {
             WriteTextView()
         case .deleteObject(let prefill):
             DeleteView(prefill: prefill)
+        case .lockTag:
+            LockTagView()
+        case .factoryReset:
+            FactoryResetView()
         case .scanTag:
             ScanView()
         case .readText:

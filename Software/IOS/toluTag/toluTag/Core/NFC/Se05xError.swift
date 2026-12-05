@@ -20,6 +20,14 @@ enum Se05xError: LocalizedError {
     /// The slot meant for this iPhone's key already holds a different key.
     case phoneKeySlotTaken
     case keySlotInUse
+    /// A signed read or the attestation certificate came back in a shape
+    /// that can't be checked.
+    case attestationMalformed
+    /// The iPhone couldn't produce a random secret.
+    case randomUnavailable
+    /// The tag turned the PIN down: it's wrong, or it has locked after too
+    /// many wrong tries in a row.
+    case pinRefused(UInt8, UInt8)
 
     var errorDescription: String? {
         switch self {
@@ -39,6 +47,13 @@ enum Se05xError: LocalizedError {
             return "The phone key slot on this tag holds another iPhone's key. Choose another slot."
         case .keySlotInUse:
             return "That key object id is already used on this tag."
+        case .attestationMalformed:
+            return "The tag's signed answer couldn't be read."
+        case .randomUnavailable:
+            return "This iPhone couldn't make a random secret. Try again."
+        case let .pinRefused(sw1, sw2):
+            return String(format: "The tag refused this pin (SW=%02X%02X). Wrong pins count against its tries, and a pin locks for good after %ld in a row: check it before trying again.",
+                          sw1, sw2, Int(Se05x.pinMaxAttempts))
         }
     }
 }

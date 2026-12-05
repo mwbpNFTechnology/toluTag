@@ -29,6 +29,9 @@ final class DeleteViewModel {
         let label: String
         let objectID: String
         let kind: String   // "key" or "string"
+        var pinObjectID: String? = nil
+        var pin: String? = nil
+        var phoneKeyObjectID: String? = nil
     }
 
     var stage: Stage = .setup
@@ -38,13 +41,18 @@ final class DeleteViewModel {
     var confirmed: Bool = false
     var setupError: String?
 
-    // Optional PIN/UserID auth — required when the object's policy binds delete
-    // to a UserID (e.g. a pin-protected key). The session is opened before the
-    // delete so the card authorises it.
-    var pinOn: Bool = false
+    // Optional protection — needed when the object's policy binds delete to
+    // a UserID (a pin-protected key) or to this iPhone's key (an ECKey-bound
+    // key). The session is opened before the delete so the card authorises it.
+    var protectOn: Bool = false
+    var method: ProtectionMethod = .pin
     var userObjectIdText: String = ""
     var pinText: String = ""
     var pinVisible: Bool = false
+    var phoneKeyObjectIdText: String = ""
+
+    var pinOn: Bool { protectOn && method == .pin }
+    var ecKeyOn: Bool { protectOn && method == .ecKey }
 
     // Picker
     var pickerPresented = false
@@ -70,6 +78,9 @@ final class DeleteViewModel {
         if pinOn {
             return userObjectIdText.count == 8 && pinText.count == 6 && userObjectIdText != objectIdText
         }
+        if ecKeyOn {
+            return phoneKeyObjectIdText.count == 8 && phoneKeyObjectIdText != objectIdText
+        }
         return true
     }
 
@@ -90,20 +101,37 @@ final class DeleteViewModel {
 
     /// Seed the flow from a saved record's "delete" button: fill the id, mark it
     /// confirmed, and jump straight to the scan step. When the record carries a
-    /// PIN/UserID (a pin-protected key) those are filled too so the session can
-    /// authorise the delete.
-    func prefill(objectID: String, pinObjectID: String? = nil, pin: String? = nil) {
+    /// PIN/UserID or this iPhone's key slot, those are filled too so the
+    /// session can authorise the delete.
+    func prefill(objectID: String, pinObjectID: String? = nil, pin: String? = nil,
+                 phoneKeyObjectID: String? = nil) {
         guard !didPrefill else { return }
         didPrefill = true
         objectIdText = objectID
-        if let pinObjectID, let pin, !pin.isEmpty {
-            pinOn = true
-            userObjectIdText = pinObjectID
-            pinText = pin
-        }
+        applyProtection(pinObjectID: pinObjectID, pin: pin, phoneKeyObjectID: phoneKeyObjectID)
         confirmed = true
         resetRun()
         stage = .run
+    }
+
+    /// Fills the protection fields from a record: this iPhone's key wins over
+    /// a PIN, as in scan; neither turns protection off.
+    private func applyProtection(pinObjectID: String?, pin: String?, phoneKeyObjectID: String?) {
+        userObjectIdText = ""
+        pinText = ""
+        phoneKeyObjectIdText = ""
+        if let phoneKeyObjectID {
+            protectOn = true
+            method = .ecKey
+            phoneKeyObjectIdText = phoneKeyObjectID
+        } else if let pinObjectID, let pin, !pin.isEmpty {
+            protectOn = true
+            method = .pin
+            userObjectIdText = pinObjectID
+            pinText = pin
+        } else {
+            protectOn = false
+        }
     }
 
     // MARK: - Picker (Face ID gated)
@@ -117,7 +145,8 @@ final class DeleteViewModel {
                 self.unlocking = false
                 guard success else { return }
                 self.options = KeyStore.shared.all().map {
-                    Option(label: $0.label, objectID: $0.keyObjectID, kind: "key")
+                    Option(label: $0.label, objectID: $0.keyObjectID, kind: "key",
+                           pinObjectID: $0.pinObjectID, pin: $0.pin, phoneKeyObjectID: $0.phoneKeyObjectID)
                 } + KeyStore.shared.allStrings().map {
                     Option(label: $0.label, objectID: $0.objectID, kind: "string")
                 }
@@ -128,6 +157,8 @@ final class DeleteViewModel {
 
     func select(_ option: Option) {
         objectIdText = option.objectID
+        applyProtection(pinObjectID: option.pinObjectID, pin: option.pin,
+                        phoneKeyObjectID: option.phoneKeyObjectID)
         pickerPresented = false
     }
 
@@ -140,6 +171,12 @@ final class DeleteViewModel {
             guard pinText.count == 6 else { setupError = "pin must be 6 digits"; return }
             guard userObjectIdText != objectIdText else {
                 setupError = "the pin object id must differ from the object id"; return
+            }
+        }
+        if ecKeyOn {
+            guard phoneKeyObjectIdText.count == 8 else { setupError = "phone key object id must be 8 hex digits"; return }
+            guard phoneKeyObjectIdText != objectIdText else {
+                setupError = "the phone key object id must differ from the object id"; return
             }
         }
         guard confirmed else { setupError = "confirm this is irreversible"; return }
@@ -160,17 +197,24 @@ final class DeleteViewModel {
         guard let key = ObjectId.parse(objectIdText) else { runError = "invalid object id"; return }
         let user = pinOn ? ObjectId.parse(userObjectIdText) : nil
         let pinBytes = pinOn ? Array(pinText.utf8) : nil
+        let phoneKeySlot = ecKeyOn ? ObjectId.parse(phoneKeyObjectIdText) : nil
+        let useECKey = ecKeyOn
+        let authMethod = protectOn ? self.method : nil
         running = true
         runError = nil
         failedStep = -1
 
         Task {
             do {
+                // Face ID before the NFC sheet, so the two prompts never overlap.
+                let signer = useECKey ? try await DeviceKey.unlock(reason: "Unlock this iPhone's key to delete") : nil
                 let outcome: DeleteOutcome = try await runner.run(alertMessage: "Hold the tag to delete.") { tag in
+                    if !(try await tag.exists(objectId: key.bytes)) { return .notFound }
                     if let user, let pinBytes {
                         try await tag.openUserIdSession(userObjectId: user.bytes, pin: pinBytes)
+                    } else if let phoneKeySlot, let signer {
+                        try await tag.openECKeySession(authObjectId: phoneKeySlot.bytes, signer: signer)
                     }
-                    if !(try await tag.exists(objectId: key.bytes)) { return .notFound }
                     let deleted = try await tag.deleteObject(objectId: key.bytes)
                     if !deleted { return .blocked }
                     let stillThere = (try? await tag.exists(objectId: key.bytes)) ?? false
@@ -183,9 +227,7 @@ final class DeleteViewModel {
                     removeFromStore(objectHex: key.hex)
                 case .blocked:
                     failedStep = 0
-                    runError = pinOn
-                        ? "delete refused — check the pin and pin object id, or the object may be deletion-protected."
-                        : "delete refused — the object is deletion-protected, or it needs a pin (turn on \"requires pin\")."
+                    runError = Self.refusal(for: authMethod)
                 case .notFound:
                     failedStep = 0
                     runError = "no object with that id exists on the tag."
@@ -195,6 +237,18 @@ final class DeleteViewModel {
                 failedStep = currentStep
                 runError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             }
+        }
+    }
+
+    /// Why the card may have refused, for the way the delete was authorised.
+    private static func refusal(for method: ProtectionMethod?) -> String {
+        switch method {
+        case .pin:
+            "delete refused — check the pin and pin object id, or the object may be deletion-protected."
+        case .ecKey:
+            "delete refused — the object isn't bound to this iphone's key, or it was created without \"allow delete\"."
+        case nil:
+            "delete refused — the object is deletion-protected, or it needs a pin or this iphone's key (turn on \"protect\")."
         }
     }
 

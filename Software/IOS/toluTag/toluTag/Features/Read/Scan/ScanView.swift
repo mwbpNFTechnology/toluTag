@@ -238,16 +238,19 @@ struct ScanView: View {
     @ViewBuilder
     private func resultCard(_ result: ScanResult) -> some View {
         VStack(spacing: 14) {
-            chipCard(result.chip)
+            if let authenticity = result.authenticity {
+                AuthenticityCard(authenticity: authenticity, accent: accent)
+            }
+            chipCard(result.chip, authenticity: result.authenticity)
             if let object = result.object {
-                objectCard(object, matchedLabel: result.matchedLabel)
+                objectCard(object, matchedLabel: result.matchedLabel, authenticity: result.authenticity)
             }
         }
     }
 
-    private func chipCard(_ chip: ScanResult.ChipDetails) -> some View {
+    private func chipCard(_ chip: ScanResult.ChipDetails, authenticity: TagAuthenticity?) -> some View {
         detailCard(title: "chip details", accent: Tolu.Palette.violet) {
-            if let v = chip.uniqueId { InfoRow(label: "unique id", value: v, valueColor: Tolu.Palette.mute) }
+            if let v = chip.uniqueId { uniqueIdRow(v, authenticity: authenticity) }
             if let v = chip.appletVersionRaw { InfoRow(label: "applet version (raw)", value: v) }
             if let v = chip.appletVersion { InfoRow(label: "applet version", value: v, valueColor: accent) }
             if let v = chip.secureBoxVersion { InfoRow(label: "secure box version", value: "\(v)") }
@@ -261,8 +264,35 @@ struct ScanView: View {
         }
     }
 
+    /// The unique id read in the clear, marked by whether the signed one agrees.
     @ViewBuilder
-    private func objectCard(_ object: ScanResult.ObjectDetails, matchedLabel: String?) -> some View {
+    private func uniqueIdRow(_ uniqueId: String, authenticity: TagAuthenticity?) -> some View {
+        if let authenticity, authenticity.isVerified {
+            if CardUid.sameCard(authenticity.uniqueId, uniqueId) {
+                InfoRow(label: "unique id · signed", value: uniqueId, valueColor: accent)
+            } else {
+                InfoRow(label: "unique id · differs from the signed one", value: uniqueId, valueColor: Tolu.Palette.coral)
+            }
+        } else {
+            InfoRow(label: "unique id · unverified", value: uniqueId, valueColor: Tolu.Palette.mute)
+        }
+    }
+
+    /// The origin, shown as proven only when it came from the signed answer
+    /// for this object; otherwise the unsigned value, muted.
+    @ViewBuilder
+    private func originRow(_ object: ScanResult.ObjectDetails, authenticity: TagAuthenticity?) -> some View {
+        let signed = authenticity.flatMap { $0.isVerified && $0.signedObjectId == object.objectId ? $0.origin : nil }
+        if let signed {
+            InfoRow(label: "origin · signed", value: "\(signed.name) — \(signed.detail)", valueColor: signed.color)
+        } else if let origin = object.origin {
+            InfoRow(label: "origin · unverified", value: "\(origin.name) — \(origin.detail)", valueColor: Tolu.Palette.mute)
+        }
+    }
+
+    @ViewBuilder
+    private func objectCard(_ object: ScanResult.ObjectDetails, matchedLabel: String?,
+                            authenticity: TagAuthenticity?) -> some View {
         detailCard(title: "object details · 0x\(object.objectId)", accent: accent) {
             if let label = matchedLabel {
                 HStack(spacing: 6) {
@@ -278,9 +308,7 @@ struct ScanView: View {
                     InfoRow(label: "type", value: type + hex, valueColor: Tolu.Palette.violet)
                 }
                 if let size = object.sizeBytes { InfoRow(label: "size", value: "\(size) bytes") }
-                if let origin = object.origin {
-                    InfoRow(label: "origin", value: "\(origin.name) — \(origin.detail)", valueColor: origin.color)
-                }
+                originRow(object, authenticity: authenticity)
                 if let auth = object.isAuthenticationObject {
                     InfoRow(label: "authentication object", value: auth ? "true" : "false")
                 }

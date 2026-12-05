@@ -45,6 +45,7 @@ enum Se05x {
     static let p2Type: UInt8 = 0x26
     static let p2Exist: UInt8 = 0x27
     static let p2DeleteObject: UInt8 = 0x28
+    static let p2DeleteAll: UInt8 = 0x2A
     static let p2Attributes: UInt8 = 0x3B
     static let p2Param: UInt8 = 0x40
     static let p2SessionCreate: UInt8 = 0x1B
@@ -69,7 +70,10 @@ enum Se05x {
     static let tag5: UInt8 = 0x45         // attestation key
     static let tag6: UInt8 = 0x46         // attestation algorithm
     static let tag7: UInt8 = 0x47         // attestation freshness
+    static let tagTimestamp: UInt8 = 0x4F // attested read: 12-byte timestamp
+    static let tagSignature: UInt8 = 0x52 // attested read: the signature
     static let tagPolicy: UInt8 = 0x11
+    static let tagMaxAttempts: UInt8 = 0x12
     static let tagSessionId: UInt8 = 0x10
 
     static let curveIdSecp256k1: UInt8 = 0x10
@@ -79,8 +83,21 @@ enum Se05x {
     static let reservedUniqueId: [UInt8] = [0x7F, 0xFF, 0x02, 0x06]
     /// The chip's own key pair for ECKey sessions (RESERVED_ID_ECKEY_SESSION).
     static let reservedECKeySession: [UInt8] = [0x7F, 0xFF, 0x02, 0x01]
+    /// Wrong PINs in a row before a PIN this app creates locks for good.
+    /// The chip counts only failed tries and resets the count when a PIN
+    /// is right (AN12543 §3.2.4.4), so normal use never uses one up.
+    static let pinMaxAttempts: UInt8 = 10
+    /// The credential that authorises DeleteAll (RESERVED_ID_FACTORY_RESET).
+    /// NXP doesn't provision it on an SE051, and anyone may create it.
+    static let reservedFactoryReset: [UInt8] = [0x7F, 0xFF, 0x02, 0x05]
     /// NXP's attestation key, present on every SE051 A and C.
     static let attestationKey: [UInt8] = [0xF0, 0x00, 0x00, 0x12]
+    /// That key's X.509 certificate, signed by NXP (AN12973 Table 9).
+    static let attestationCertificate: [UInt8] = [0xF0, 0x00, 0x00, 0x13]
+    /// The random a signed read carries, so an old answer can't be replayed.
+    static let attestationFreshnessLength = 16
+    /// The chip's unique id is 18 bytes (RESERVED_ID_UNIQUE_ID).
+    static let uniqueIdLength = 18
 
     static let resultSuccess: UInt8 = 0x01
     static let swSuccessHigh: UInt8 = 0x90

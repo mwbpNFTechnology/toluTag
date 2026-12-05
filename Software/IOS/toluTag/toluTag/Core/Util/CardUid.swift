@@ -20,6 +20,13 @@ enum CardUid {
         return cleaned.isEmpty ? nil : cleaned
     }
 
+    /// The unique id bytes as the app shows them: "0x" + lowercase hex,
+    /// left-padded to 40 digits.
+    static func string(fromBytes bytes: [UInt8]) -> String {
+        let hex = Hex.string(bytes)
+        return "0x" + String(repeating: "0", count: max(0, 40 - hex.count)) + hex
+    }
+
     /// True when both ids are present and equal after normalization.
     static func sameCard(_ a: String?, _ b: String?) -> Bool {
         guard let a = normalize(a), let b = normalize(b) else { return false }

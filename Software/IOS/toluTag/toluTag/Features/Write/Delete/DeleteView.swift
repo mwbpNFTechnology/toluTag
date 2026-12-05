@@ -49,7 +49,8 @@ struct DeleteView: View {
         .onAppear {
             if let prefill {
                 model.prefill(objectID: prefill.objectID,
-                              pinObjectID: prefill.pinObjectID, pin: prefill.pin)
+                              pinObjectID: prefill.pinObjectID, pin: prefill.pin,
+                              phoneKeyObjectID: prefill.phoneKeyObjectID)
             }
         }
     }
@@ -91,7 +92,14 @@ struct DeleteView: View {
 
             recordsPickerButton(model: model)
 
-            pinSection(model: model)
+            ProtectionFields(
+                protectOn: $model.protectOn, method: $model.method,
+                pin: $model.pinText, pinVisible: $model.pinVisible,
+                pinObjectId: $model.userObjectIdText, phoneKeyObjectId: $model.phoneKeyObjectIdText,
+                pinNote: "if the object's policy binds delete to a pin, it can't be removed without it. enter the pin to authorise.",
+                ecKeyNote: "for a key bound to this iphone: face id opens an encrypted session that authorises the delete.",
+                accent: accent
+            )
 
             ToluCheckbox(isOn: $model.confirmed,
                          title: "i understand this permanently removes the object and can't be undone.",
@@ -105,52 +113,6 @@ struct DeleteView: View {
                     .font(.system(size: 12)).foregroundStyle(Tolu.Palette.amber)
             }
         }
-    }
-
-    @ViewBuilder
-    private func pinSection(model: DeleteViewModel) -> some View {
-        @Bindable var model = model
-
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                HStack(spacing: 8) {
-                    MonoLabel("requires pin", size: 9, color: Tolu.Palette.dim, tracking: 1.6)
-                    badge("optional")
-                }
-                Spacer()
-                if model.pinOn {
-                    Button { model.pinVisible.toggle() } label: {
-                        Image(systemName: model.pinVisible ? "eye.slash" : "eye")
-                            .font(.system(size: 15)).foregroundStyle(Tolu.Palette.mute)
-                    }
-                    .buttonStyle(.plain)
-                }
-                Toggle("", isOn: $model.pinOn).labelsHidden().tint(accent)
-            }
-
-            if model.pinOn {
-                PinBlockField(pin: $model.pinText, visible: model.pinVisible, accent: accent)
-
-                VStack(alignment: .leading, spacing: 11) {
-                    HexBlockField(label: "pin object id", text: $model.userObjectIdText, accent: accent)
-                    Text("the slot holding the pin (userid) that guards this object.")
-                        .font(.toluMono(9)).foregroundStyle(Tolu.Palette.dim)
-                }
-
-                HStack(alignment: .top, spacing: 7) {
-                    Image(systemName: "lock.fill").font(.system(size: 10)).foregroundStyle(Tolu.Palette.amber).padding(.top, 1)
-                    Text("if the object's policy binds delete to a pin, it can't be removed without it. turn this on and enter the pin to authorise.")
-                        .font(.system(size: 12)).foregroundStyle(Tolu.Palette.mute).lineSpacing(2)
-                }
-            }
-        }
-    }
-
-    private func badge(_ text: String) -> some View {
-        MonoLabel(text, size: 8, color: Tolu.Palette.dim, tracking: 1)
-            .padding(.horizontal, 6).padding(.vertical, 2)
-            .background(Tolu.Palette.ink3, in: RoundedRectangle(cornerRadius: 5))
-            .overlay(RoundedRectangle(cornerRadius: 5).stroke(Tolu.Palette.line2, lineWidth: 1))
     }
 
     private func recordsPickerButton(model: DeleteViewModel) -> some View {

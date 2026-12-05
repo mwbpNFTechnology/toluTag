@@ -159,6 +159,7 @@ final class CreateKeyViewModel {
                 userID: pinText,
                 userIDObjectID: user?.hex ?? "00000000",
                 keyObjectID: key.hex,
+                maxAttempts: Int(Se05x.pinMaxAttempts),
                 deletable: allowDelete,
                 usePin: pinOn,
                 alert: "Hold the tag to create the key."

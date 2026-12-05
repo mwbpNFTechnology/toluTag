@@ -75,17 +75,19 @@ final class ScanViewModel {
     var cardOnly: Bool { objectIdText.isEmpty }
 
     var steps: [Step] {
+        let verify = Step(title: "Verify chip", hint: "check nxp's signature on the unique id & origin")
         if cardOnly {
-            return [Step(title: "Read card", hint: "read the tag's general details")]
+            return [Step(title: "Read card", hint: "read the tag's general details"), verify]
         }
         if pinOn || ecKeyOn {
             return [
                 Step(title: "Authenticate",
                      hint: ecKeyOn ? "face id, then this iphone's encrypted session" : "open a pin session"),
-                Step(title: "Read object", hint: "read its type, details & value")
+                Step(title: "Read object", hint: "read its type, details & value"),
+                verify
             ]
         }
-        return [Step(title: "Read object", hint: "read its type, details & value")]
+        return [Step(title: "Read object", hint: "read its type, details & value"), verify]
     }
 
     var canContinue: Bool {
@@ -249,7 +251,9 @@ final class ScanViewModel {
             do {
                 // Face ID before the NFC sheet, so the two prompts never overlap.
                 let signer = useECKey ? try await DeviceKey.unlock(reason: "Unlock this iPhone's key to read the tag") : nil
-                let scanned: ScanResult = try await runner.run(alertMessage: "Hold your iPhone near the tolu tag") { [weak self] tag in
+                let (scanned, evidence): (ScanResult, AttestationEvidence) = try await runner.run(
+                    alertMessage: "Hold your iPhone near the tolu tag"
+                ) { [weak self] tag in
                     // --- Chip details (best-effort, before any session) ---
                     var chip = ScanResult.ChipDetails()
                     chip.uniqueId = try? await tag.readUniqueId()
@@ -263,6 +267,20 @@ final class ScanViewModel {
                     chip.transientResetFreeMemory = try? await tag.getFreeMemory(Se05x.memTransientReset)
                     chip.transientDeselectFreeMemory = try? await tag.getFreeMemory(Se05x.memTransientDeselect)
 
+                    // --- Authenticity evidence: the NXP certificate (the saved
+                    // copy for this chip when there is one) and, for a card-only
+                    // scan, a signed read of the chip's session key ---
+                    var evidence = AttestationEvidence()
+                    if let saved = AttestationCertStore.certificate(forUniqueId: chip.uniqueId) {
+                        evidence.certificate = saved
+                        evidence.certificateFromSavedCopy = true
+                    } else {
+                        evidence.certificate = try? await tag.readAttestationCertificate()
+                    }
+                    if key == nil {
+                        (evidence.read, evidence.readError) = await Self.signedRead(tag, objectId: Se05x.reservedECKeySession)
+                    }
+
                     if let user, let pinBytes {
                         try await tag.openUserIdSession(userObjectId: user.bytes, pin: pinBytes)
                         self?.advance(to: 1)
@@ -272,7 +290,7 @@ final class ScanViewModel {
                     }
 
                     guard let key else {
-                        return ScanResult(chip: chip, object: nil, matchedLabel: nil)
+                        return (ScanResult(chip: chip, object: nil, matchedLabel: nil), evidence)
                     }
 
                     // --- Object details (best-effort) ---
@@ -304,16 +322,36 @@ final class ScanViewModel {
                             object.publicKey = "0x" + Hex.string(point)
                             object.address = EthereumAddress.from(publicKeyPoint: point)
                         }
+
+                        // Signed read of the object itself, inside the session.
+                        (evidence.read, evidence.readError) = await Self.signedRead(tag, objectId: key.bytes)
+                    }
+                    if evidence.read == nil {
+                        // The object couldn't be read signed: still prove the chip.
+                        evidence.objectReadError = evidence.readError
+                        (evidence.read, evidence.readError) = await Self.signedRead(tag, objectId: Se05x.reservedECKeySession)
                     }
 
-                    return ScanResult(chip: chip, object: object, matchedLabel: nil)
+                    return (ScanResult(chip: chip, object: object, matchedLabel: nil), evidence)
+                }
+
+                advance(to: steps.count - 1)
+                var authenticity = await AttestationVerifier.verify(evidence,
+                                                                    requestedObjectId: scanned.object?.objectId,
+                                                                    plainPublicKey: scanned.object?.publicKey)
+                if authenticity.isVerified, !evidence.certificateFromSavedCopy,
+                   let certificate = evidence.certificate, let uid = authenticity.uniqueId {
+                    AttestationCertStore.save(certificate, forUniqueId: uid)
+                    authenticity.certificateSaved = true
+                }
+
+                var completed = scanned
+                completed.authenticity = authenticity
+                if let object = scanned.object {
+                    completed.matchedLabel = Self.matchedLabel(objectHex: object.objectId, uid: scanned.chip.uniqueId)
                 }
                 running = false
-                result = scanned
-                if let object = scanned.object {
-                    result?.matchedLabel = Self.matchedLabel(objectHex: object.objectId,
-                                                             uid: scanned.chip.uniqueId)
-                }
+                result = completed
                 currentStep = steps.count
             } catch {
                 running = false
@@ -329,6 +367,16 @@ final class ScanViewModel {
 
     private func advance(to step: Int) {
         currentStep = max(currentStep, step)
+    }
+
+    /// A signed read of `objectId`, or why it failed. Never throws, so the
+    /// scan goes on and the authenticity card can say what happened.
+    private static func signedRead(_ tag: Se05xTag, objectId: [UInt8]) async -> (AttestedRead?, String?) {
+        do {
+            return (try await tag.readWithAttestation(objectId: objectId), nil)
+        } catch {
+            return (nil, (error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+        }
     }
 
     /// Looks up a saved record's label matching this object id *and* card. A

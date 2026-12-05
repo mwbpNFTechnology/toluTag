@@ -269,7 +269,8 @@ struct TagRecordsView: View {
                 }
             }
             protectionFooter(deletable: record.deletable, objectID: record.keyObjectID,
-                             pinObjectID: record.pinObjectID, pin: record.pin)
+                             pinObjectID: record.pinObjectID, pin: record.pin,
+                             phoneKeyObjectID: record.phoneKeyObjectID)
         }
         .padding(16)
         .background(cardBackground)
@@ -299,7 +300,8 @@ struct TagRecordsView: View {
     /// it offers a "delete" button that jumps straight into the delete scan.
     @ViewBuilder
     private func protectionFooter(deletable: Bool, objectID: String,
-                                  pinObjectID: String? = nil, pin: String? = nil) -> some View {
+                                  pinObjectID: String? = nil, pin: String? = nil,
+                                  phoneKeyObjectID: String? = nil) -> some View {
         Rectangle().fill(Tolu.Palette.line).frame(height: 1).padding(.top, 2)
         HStack {
             if deletable {
@@ -311,7 +313,8 @@ struct TagRecordsView: View {
                 Spacer()
                 Button {
                     router.push(.deleteObject(DeletePrefill(objectID: objectID,
-                                                            pinObjectID: pinObjectID, pin: pin)))
+                                                            pinObjectID: pinObjectID, pin: pin,
+                                                            phoneKeyObjectID: phoneKeyObjectID)))
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "trash").font(.system(size: 12))

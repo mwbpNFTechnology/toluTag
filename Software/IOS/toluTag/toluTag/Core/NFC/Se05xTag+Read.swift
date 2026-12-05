@@ -16,10 +16,7 @@ extension Se05xTag {
                                          p1: Se05x.p1Default, p2: Se05x.p2Default,
                                          data: Tlv.encode(Se05x.tag1, Se05x.reservedUniqueId),
                                          extendedLength: true, operation: "read unique id")
-        let value = Tlv.findValue(response, tag: Se05x.tag1) ?? response
-        var hex = Hex.string(value)
-        if hex.count < 40 { hex = String(repeating: "0", count: 40 - hex.count) + hex }
-        return "0x" + hex
+        return CardUid.string(fromBytes: Tlv.findValue(response, tag: Se05x.tag1) ?? response)
     }
 
     func readPublicKeyPoint(objectId: [UInt8]) async throws -> [UInt8] {

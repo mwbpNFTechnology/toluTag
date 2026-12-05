@@ -27,12 +27,19 @@ extension Se05xTag {
         }
     }
 
-    /// Creates a UserID Authentication Object holding the given PIN (4-16 bytes).
-    func createUserId(objectId: [UInt8], pin: [UInt8]) async throws {
-        let data = Tlv.encode(Se05x.tag1, objectId) + Tlv.encode(Se05x.tag2, pin)
+    /// Creates a UserID Authentication Object holding the given PIN (4-16
+    /// bytes) that locks for good after `maxAttempts` wrong tries in a row
+    /// (1-255; the chip's own default is unlimited). No policy is given, so
+    /// the default for authentication objects (read only) applies: nobody can
+    /// change or delete it.
+    func createUserId(objectId: [UInt8], pin: [UInt8], maxAttempts: UInt8 = Se05x.pinMaxAttempts,
+                      operation: String = "create user") async throws {
+        let data = Tlv.encode(Se05x.tagMaxAttempts, [0x00, maxAttempts])
+            + Tlv.encode(Se05x.tag1, objectId)
+            + Tlv.encode(Se05x.tag2, pin)
         _ = try await transceive(cla: Se05x.cla, ins: Se05x.insWrite | Se05x.insAuthObject,
                                  p1: Se05x.p1UserId, p2: Se05x.p2Default,
-                                 data: data, operation: "create user")
+                                 data: data, operation: operation)
     }
 
     /// Creates a secp256k1 key pair. When `policy` is non-nil the key is bound to
@@ -102,6 +109,33 @@ extension Se05xTag {
         _ = try await transceive(cla: Se05x.cla, ins: Se05x.insWrite,
                                  p1: Se05x.p1Binary, p2: Se05x.p2Default,
                                  data: data, operation: "update binary")
+    }
+
+    /// Creates a BinaryFile of `bytes.count` bytes under the default policy
+    /// and writes it in slices that each fit a short APDU. (A policy applies
+    /// right after the first write, so a file written in slices must allow
+    /// writing; the default policy does.)
+    func writeBinaryInSlices(objectId: [UInt8], bytes: [UInt8]) async throws {
+        let slice = 200
+        var offset = 0
+        while offset < bytes.count {
+            let part = Array(bytes[offset..<min(bytes.count, offset + slice)])
+            var data = Tlv.encode(Se05x.tag1, objectId)
+            if offset == 0 {
+                data += Tlv.encode(Se05x.tag3, Self.twoByteLength(bytes.count))
+            } else {
+                data += Tlv.encode(Se05x.tag2, Self.twoByteLength(offset))
+            }
+            data += Tlv.encode(Se05x.tag4, part)
+            _ = try await transceive(cla: Se05x.cla, ins: Se05x.insWrite,
+                                     p1: Se05x.p1Binary, p2: Se05x.p2Default,
+                                     data: data, operation: "write binary")
+            offset += part.count
+        }
+    }
+
+    private static func twoByteLength(_ value: Int) -> [UInt8] {
+        [UInt8(truncatingIfNeeded: value >> 8), UInt8(truncatingIfNeeded: value)]
     }
 
     /// Deletes an object. When a UserID/PIN session is open the command is wrapped

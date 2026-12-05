@@ -16,6 +16,8 @@ struct ScanResult {
     var object: ObjectDetails?
     /// The label of a saved record matching the object id, if any.
     var matchedLabel: String?
+    /// The NXP-signed check of the chip, its unique id and the object's origin.
+    var authenticity: TagAuthenticity?
 
     var isCardOnly: Bool { object == nil }
 

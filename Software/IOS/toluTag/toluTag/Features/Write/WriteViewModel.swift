@@ -33,6 +33,22 @@ final class WriteViewModel {
             systemImage: "trash",
             accent: Tolu.Palette.coral,
             route: .deleteObject(nil)
+        ),
+        MenuItem(
+            index: "04",
+            title: "lock factory reset",
+            subtitle: "choose who can ever wipe the tag: nobody, a pin, or this iphone",
+            systemImage: "lock.shield",
+            accent: Tolu.Palette.amber,
+            route: .lockTag
+        ),
+        MenuItem(
+            index: "05",
+            title: "delete all",
+            subtitle: "factory reset: wipe every key and file on a tag",
+            systemImage: "arrow.counterclockwise",
+            accent: Tolu.Palette.coral,
+            route: .factoryReset
         )
     ]
 }
